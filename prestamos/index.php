@@ -595,8 +595,13 @@ $token = csrf_token();
                                         <td>₡<?= number_format((float) $payment['saldo_capital_despues'], 2, ',', '.') ?></td>
                                         <td>
                                             <?php foreach ($receiptsByPayment[(int) $payment['id_pago']] ?? [] as $receipt): ?>
-                                                <a href="comprobante.php?id=<?= (int) $receipt['id_comprobante'] ?>">
-                                                    <?= h((string) $receipt['nombre_archivo']) ?>
+                                                <span><?= h((string) $receipt['nombre_archivo']) ?></span>
+                                                <br>
+                                                <a href="comprobante.php?id=<?= (int) $receipt['id_comprobante'] ?>"
+                                                    target="_blank" rel="noopener">Ver</a>
+                                                <span aria-hidden="true"> · </span>
+                                                <a href="comprobante.php?id=<?= (int) $receipt['id_comprobante'] ?>&amp;download=1">
+                                                    Descargar
                                                 </a>
                                             <?php endforeach; ?>
                                             <?php if (($receiptsByPayment[(int) $payment['id_pago']] ?? []) === []): ?>

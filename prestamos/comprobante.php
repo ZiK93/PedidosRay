@@ -49,9 +49,10 @@ try {
         (string) $receipt['clave_almacenamiento'],
         (int) $receipt['tamano_bytes']
     );
+    $download = ($_GET['download'] ?? null) === '1';
     header('Content-Type: ' . $receipt['tipo_contenido']);
     header(
-        'Content-Disposition: attachment; filename="comprobante-'
+        'Content-Disposition: ' . ($download ? 'attachment' : 'inline') . '; filename="comprobante-'
         . (int) $receipt['id_comprobante'] . '.' . $extensions[$receipt['tipo_contenido']] . '"'
     );
     header('Content-Length: ' . strlen($contents));

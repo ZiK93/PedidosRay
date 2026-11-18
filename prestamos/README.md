@@ -11,13 +11,13 @@ El módulo se desarrolla por separado de PedidosRay. No se conecta a la base de 
 - Las contraseñas temporales y nuevas de prestatarios requieren al menos 6 caracteres; las de administrador mantienen el mínimo de 12. Los formularios de cambio de contraseña están protegidos con CSRF.
 - El administrador puede registrar préstamos con capital, cuota mensual, tasa del 2% y primer vencimiento; ambos roles pueden consultar el saldo, los pagos y las cuotas vencidas pendientes.
 - Solo se aceptan cuotas completas y se aplican a la cuota vencida más antigua. Si se paga después del vencimiento, el interés de esa cuota se condona, según lo acordado.
-- Los comprobantes PDF/JPG/PNG (máximo 2 MB, según la configuración PHP local) son opcionales al registrar un pago, se guardan fuera del directorio público y solo se descargan con una sesión autorizada.
+- Los comprobantes PDF/JPG/PNG (máximo 2 MB, según la configuración PHP local) son opcionales al registrar un pago, se guardan fuera del directorio público y se pueden ver o descargar mediante una sesión autorizada.
 - Por defecto, los comprobantes se guardan en `%LOCALAPPDATA%\PedidosRay\Prestamos\Comprobantes`; `PRESTAMOS_RECEIPTS_DIR` puede cambiar la ubicación y debe apuntar fuera del directorio público.
 - Las páginas protegidas vuelven a verificar la cuenta y su rol en la base.
 - El prestatario se obtiene usando el ID de la sesión, no un ID enviado por el navegador. El administrador puede seleccionar entre prestatarios activos.
 - Las cuentas locales y los préstamos de Jenny-Bryan y Esteban-Ronald ya están creados. El administrador registra los pagos y, opcionalmente, sus comprobantes desde el panel.
 - `../database/prestamos_schema.sql` crea cinco tablas nuevas en `PrestamosDev` local.
-- `../database/prestamos_azure_schema.sql` prepara las mismas tablas para la base Azure SQL; este script aún no se ha ejecutado en Azure.
+- `../database/prestamos_azure_schema.sql` prepara las mismas tablas para Azure SQL; ya se ejecutó en la base Azure de producción.
 
 ## Requisitos para probar
 
@@ -42,13 +42,13 @@ La cuenta de administrador local ya fue creada. `setup.php` queda desactivada cu
 
 En `PRESTAMOS_ENV=local`, la conexión rechaza servidores que no sean locales. El servidor de desarrollo debe escuchar solo en `127.0.0.1`, no en una interfaz pública.
 
-## Preparación para Azure (pendiente de ejecutar)
+## Configuración de Azure
 
 El módulo puede usar la conexión de Azure SQL que configura `config.php` para PedidosRay. Cuando `PRESTAMOS_ENV=azure`, también requiere que `DB_CONNECTION=sqlsrv`; reutiliza `AZURE_SQL_SERVER`, `AZURE_SQL_DATABASE`, `AZURE_SQL_USERNAME` y `AZURE_SQL_PASSWORD` ya configurados en App Service.
 
-Antes de habilitar el módulo en App Service:
+El módulo ya está desplegado en Azure. Para preparar otro entorno de App Service:
 
-1. Revisa y ejecuta **una sola vez** `../database/prestamos_azure_schema.sql` en la base Azure SQL correcta. El script es aditivo y no modifica las tablas existentes, pero no transfiere los registros locales.
+1. Revisa y ejecuta **una sola vez** `../database/prestamos_azure_schema.sql` en la base Azure SQL correcta, solo si las tablas del módulo todavía no existen. El script es aditivo y no modifica las tablas existentes, pero no transfiere los registros locales.
 2. Crea un contenedor de Azure Blob Storage con acceso público deshabilitado. Guarda en App Service Settings:
    - `PRESTAMOS_ENV=azure`
    - `PRESTAMOS_RECEIPT_STORAGE=azure_blob`
@@ -57,7 +57,7 @@ Antes de habilitar el módulo en App Service:
 3. Configura temporalmente `PRESTAMOS_SETUP_KEY` con un valor largo y aleatorio en App Service Settings. Por HTTPS, abre `/prestamos/setup.php` para crear el administrador de Azure; luego elimina `PRESTAMOS_SETUP_KEY`. No reutilices ni copies contraseñas temporales de desarrollo.
 4. Verifica inicio de sesión, aislamiento entre prestatarios, registro de un pago y carga/descarga de un comprobante antes de anunciar el módulo.
 
-Los usuarios, préstamos, pago y comprobante que existen localmente **no se copian** con el script de esquema. Deben crearse o migrarse por separado de forma segura antes del uso real. El flujo de despliegue actual publica el sitio completo en el slot Production al publicar en `main`; no publiques hasta validar el paquete y coordinar el cambio. Todavía no se ha ejecutado ningún cambio en Azure.
+Los usuarios, préstamos, pago y comprobante que existen localmente **no se copian** con el script de esquema. Deben crearse o migrarse por separado de forma segura. El flujo de despliegue actual publica el sitio completo en el slot Production al publicar en `main`; valida el paquete y coordina cada publicación.
 
 ## Reglas del módulo
 

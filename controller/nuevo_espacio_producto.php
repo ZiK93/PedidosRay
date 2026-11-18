@@ -1,40 +1,26 @@
-<?php 
-    session_start();
-    $usuario = $_SESSION["user"];
+<?php
+session_start();
+$usuario = $_SESSION['user'];
+$flag = 'false';
+$columna = $_POST['columna'] ?? null;
 
-    $flag = "false";
-    $columna = $_POST['columna'];
-    
-	if(isset($columna)){
-        require_once("../config.php");
-        // Create connection
-        $conn = connect_to_database();
-            $acentos = $conn->query("SET NAMES 'utf8'");
-        // Check connection
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
-        }
-        
+if ($columna !== null) {
+    require_once('../config.php');
+    $conn = connect_to_database();
+    $maxPos = (int) db_query(
+        $conn,
+        'SELECT COALESCE(MAX(pos), 0) FROM producto WHERE columna = ? AND usuario = ?',
+        [$columna, $usuario]
+    )->fetchColumn() + 1;
 
-        if ($result = $conn -> query('SELECT MAX(pos) AS pos FROM producto WHERE columna = "'.$columna.'" AND usuario = "'.$usuario.'"')) {
-            while($obj = $result->fetch_object()){
-                if(isset($obj->pos)){
-                    $max_pos = (int)$obj->pos;
-                    $max_pos = $max_pos + 1;
-                };
-            }
-        }
-
-        $sql = 'INSERT INTO producto (nombre,slug,columna,usuario,pos) VALUES ("xxxxx","xxxxx","'.$columna.'","'.$usuario.'",'.$max_pos.')';
-        if ($conn->query($sql) === TRUE) {
-            $flag = "true";
-        }
-        
-          
-        $conn->close();
-    } else {
-        $flag = "false";
+    if (db_execute(
+        $conn,
+        'INSERT INTO producto (nombre, slug, columna, usuario, pos) VALUES (?, ?, ?, ?, ?)',
+        ['xxxxx', 'xxxxx', $columna, $usuario, $maxPos]
+    )) {
+        $flag = 'true';
     }
-    echo $flag;
+}
 
+echo $flag;
 ?>

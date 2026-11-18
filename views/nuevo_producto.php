@@ -106,13 +106,12 @@
             $producto_slug_nombre = array();
             $cliente_id_nombre = array();
     
-            $acentos = $conn->query("SET NAMES 'utf8'");
-            if ($conn->connect_error) {
-                die("Connection failed: " . $conn->connect_error);
-            }
-            
-            if ($result = $conn -> query('SELECT * FROM producto WHERE columna = "'.$columna.'" AND usuario = "'.$usuario.'" ORDER BY pos ASC')) {
-                while($obj = $result->fetch_object()){
+            $result = db_query(
+                $conn,
+                'SELECT * FROM producto WHERE columna = ? AND usuario = ? ORDER BY pos ASC',
+                [$columna, $usuario]
+            );
+            while ($obj = $result->fetchObject()) {
                     if($obj->slug != "xxxxx"){
                         echo '<div class="row">
                             <div class="col nopadding" onclick="mostrar_edicion(`'.$obj->id_producto.'`)">
@@ -139,8 +138,7 @@
                         </div>';
                     }
                     
-                }
-            } 
+            }
 
         }
     ?>

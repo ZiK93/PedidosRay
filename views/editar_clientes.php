@@ -40,26 +40,17 @@
 
     function CargarClientes($usuario){
         require_once("../config.php");
-        // Create connection
         $conn = connect_to_database();
-
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
+        $result = db_query($conn, 'SELECT id_cliente, nombre FROM cliente WHERE usuario = ?', [$usuario]);
+        while ($obj = $result->fetchObject()) {
+            echo '
+            <div class="d-flex justify-content-center" id="listaclientes">
+                <input type="text" class="form-control" id="'.$obj->id_cliente.'" aria-describedby="emailHelp" value="'.$obj->nombre.'">
+                <button class="btn btn-primary" id="btneditarcliente" onclick="editarCliente('.$obj->id_cliente.')">Editar</button>
+                <button class="btn btn-danger" id="btneditarcliente" onclick="eliminarCliente('.$obj->id_cliente.')">Eliminar</button>
+            </div>
+            ';
         }
-        
-        if ($result = $conn -> query('SELECT id_cliente,nombre FROM cliente WHERE usuario = "'.$usuario.'"')) {
-            while($obj = $result->fetch_object()){
-                    echo '
-                    <div class="d-flex justify-content-center" id="listaclientes">
-                        <input type="text" class="form-control" id="'.$obj->id_cliente.'" aria-describedby="emailHelp" value="'.$obj->nombre.'">
-                        <button class="btn btn-primary" id="btneditarcliente" onclick="editarCliente('.$obj->id_cliente.')">Editar</button>
-                        <button class="btn btn-danger" id="btneditarcliente" onclick="eliminarCliente('.$obj->id_cliente.')">Eliminar</button>
-                    </div>
-                    ';
-            }
-        }
-        $conn->close();
     }
 
 ?>

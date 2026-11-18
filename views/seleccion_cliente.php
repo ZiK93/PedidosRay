@@ -95,13 +95,12 @@
         $producto_slug_nombre = array();
         $cliente_id_nombre = array();
 
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
-        }
-        if ($result = $conn -> query('SELECT * FROM producto WHERE columna = '.$columna.' AND usuario = "'.$usuario.'" ORDER BY pos ASC')) {
-
-            while($obj = $result->fetch_object()){
+        $result = db_query(
+            $conn,
+            'SELECT * FROM producto WHERE columna = ? AND usuario = ? ORDER BY pos ASC',
+            [$columna, $usuario]
+        );
+        while ($obj = $result->fetchObject()) {
                 if($obj->slug != "xxxxx"){
                     echo '
                     <div>
@@ -113,8 +112,7 @@
                     echo '<br>';
                 }
                 
-            }
-        } 
+        }
     }
 
     function GetDataCliente(){
@@ -125,19 +123,12 @@
             require_once("../config.php");
             // Create connection
             $conn = connect_to_database();
-            $acentos = $conn->query("SET NAMES 'utf8'");
-            // Check connection
-            if ($conn->connect_error) {
-                die("Connection failed: " . $conn->connect_error);
-            }
-            
-            if ($result = $conn -> query('SELECT nombre FROM cliente WHERE id_cliente = '.$id_cliente.' AND usuario = "'.$usuario.'"')) {
-                while($obj = $result->fetch_object()){
-                    $nombreCliente = $obj->nombre;
-                }
-            }
-            
-            $conn->close();
+            $result = db_query(
+                $conn,
+                'SELECT nombre FROM cliente WHERE id_cliente = ? AND usuario = ?',
+                [$id_cliente, $usuario]
+            );
+            $nombreCliente = $result->fetchColumn();
             $DataCliente = array("nombre" => $nombreCliente, "id_cliente" => $id_cliente);
 
             return $DataCliente;            

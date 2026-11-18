@@ -101,13 +101,12 @@
         $cliente_pedido = array();
         $producto_slug_nombre = array();
         $cliente_id_nombre = array();
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
-        }
-        
-        if ($result = $conn -> query('SELECT * FROM producto WHERE columna = '.$columna.' AND usuario = "'.$usuario.'" ORDER BY pos ASC')) {
-            while($obj = $result->fetch_object()){
+        $result = db_query(
+            $conn,
+            'SELECT * FROM producto WHERE columna = ? AND usuario = ? ORDER BY pos ASC',
+            [$columna, $usuario]
+        );
+        while ($obj = $result->fetchObject()) {
                 if($obj->slug != "xxxxx"){
                     if(isset($productos[$obj->slug])){
                         echo '
@@ -131,8 +130,6 @@
                 }
                 
             }
-        }
-        $conn->close();
     }
 
     function GetDataCliente(){
@@ -143,19 +140,12 @@
             require_once("../config.php");
             // Create connection
             $conn = connect_to_database();
-            $acentos = $conn->query("SET NAMES 'utf8'");
-            // Check connection
-            if ($conn->connect_error) {
-                die("Connection failed: " . $conn->connect_error);
-            }
-            
-            if ($result = $conn -> query('SELECT nombre FROM cliente WHERE id_cliente = '.$id_cliente.' AND usuario = "'.$usuario.'"')) {
-                while($obj = $result->fetch_object()){
-                    $nombreCliente = $obj->nombre;
-                }
-            } 
-            
-            $conn->close();
+            $result = db_query(
+                $conn,
+                'SELECT nombre FROM cliente WHERE id_cliente = ? AND usuario = ?',
+                [$id_cliente, $usuario]
+            );
+            $nombreCliente = $result->fetchColumn();
             $DataCliente = array("nombre" => $nombreCliente, "id_cliente" => $id_cliente);
 
             return $DataCliente;            
@@ -172,25 +162,25 @@
             require_once("../config.php");
             // Create connection
             $conn = connect_to_database();
-            $acentos = $conn->query("SET NAMES 'utf8'");
-            // Check connection
-            if ($conn->connect_error) {
-                die("Connection failed: " . $conn->connect_error);
-            }
-            if ($result = $conn -> query('SELECT id_pedido FROM pedido WHERE fk_cliente = '.$id_cliente.' AND fecha = "'.getActualDate().'" AND usuario = "'.$usuario.'"')) {
-                while($obj = $result->fetch_object()){
-                    $id_pedido = $obj->id_pedido;
+            $ProductosPedido = [];
+            $id_pedido = db_query(
+                $conn,
+                'SELECT id_pedido FROM pedido WHERE fk_cliente = ? AND fecha = ? AND usuario = ?',
+                [$id_cliente, getActualDate(), $usuario]
+            )->fetchColumn();
+
+            if ($id_pedido !== false) {
+                $result = db_query(
+                    $conn,
+                    'SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = ? AND usuario = ?',
+                    [$id_pedido, $usuario]
+                );
+                while ($obj = $result->fetchObject()) {
+                    $ProductosPedido[$obj->slug_producto] = $obj->cantidad;
                 }
-                if ($result2 = $conn -> query('SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = '.$id_pedido.' AND usuario = "'.$usuario.'"')) {
-                    while($obj = $result2->fetch_object()){
-                        $ProductosPedido[$obj->slug_producto] = $obj->cantidad;
-                    }
-                } 
-            } 
+            }
 
-            $ProductosPedido["id_pedido"] = $id_pedido;
-
-            $conn->close();
+            $ProductosPedido['id_pedido'] = $id_pedido === false ? null : $id_pedido;
 
             return $ProductosPedido;     
         }

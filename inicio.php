@@ -469,21 +469,16 @@
     function obtenerClientes(){
         $usuario = $_SESSION["user"];
         require_once("config.php");
-        // Create connection
         $conn = connect_to_database();
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        // Check connection
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
+        $nombres = [];
+        $result = db_query(
+            $conn,
+            'SELECT id_cliente, nombre, completado FROM cliente WHERE usuario = ? ORDER BY nombre ASC',
+            [$usuario]
+        );
+        while ($obj = $result->fetchObject()) {
+            $nombres[$obj->id_cliente] = array("nombre" => $obj->nombre, "completado" => $obj->completado);
         }
-        
-        if ($result = $conn -> query('SELECT id_cliente, nombre, completado FROM cliente WHERE usuario = "'.$usuario.'" ORDER BY nombre ASC')) {
-            while($obj = $result->fetch_object()){
-                $nombres[$obj->id_cliente] = array("nombre" => $obj->nombre, "completado" =>  $obj->completado);
-            }
-        } 
-        
-        $conn->close();
 
         return $nombres;
     }
@@ -503,26 +498,23 @@
         $conn = connect_to_database();
         
         $existen = false;
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        // Check connection
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
-        }
-        $result = $conn -> query('SELECT COUNT(*) as cantFecha FROM pedido WHERE fecha = "'.getActualDate().'" AND usuario = "'.$usuario.'"');
-        $pedidos_completados = mysqli_num_rows($conn -> query('SELECT id_cliente FROM cliente WHERE completado = 1 AND usuario = "'.$usuario.'"'));
-        if ($result && $pedidos_completados > 0) {
-            while($obj = $result->fetch_object()){
-                if($obj->cantFecha > 0){
-                    $existen = true;
-                } else {
-                    if($conn->query('UPDATE cliente SET completado = 0 WHERE usuario = "'.$usuario.'"')){
-                        $existen = false;
-                    }
-                }
+        $orderCount = (int) db_query(
+            $conn,
+            'SELECT COUNT(*) FROM pedido WHERE fecha = ? AND usuario = ?',
+            [getActualDate(), $usuario]
+        )->fetchColumn();
+        $completedCount = (int) db_query(
+            $conn,
+            'SELECT COUNT(*) FROM cliente WHERE completado = 1 AND usuario = ?',
+            [$usuario]
+        )->fetchColumn();
+        if ($completedCount > 0) {
+            if ($orderCount > 0) {
+                $existen = true;
+            } else {
+                db_execute($conn, 'UPDATE cliente SET completado = 0 WHERE usuario = ?', [$usuario]);
             }
         }
-        
-        $conn->close();
     
         return $existen;
     }
@@ -538,28 +530,24 @@
         $producto_slug_nombre = array();
         $cliente_id_nombre = array();
 
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
+        $result = db_query(
+            $conn,
+            'SELECT id_pedido, fk_cliente, fecha FROM pedido WHERE fecha = ? AND usuario = ?',
+            [$fecha, $usuario]
+        );
+        while ($obj = $result->fetchObject()) {
+            $cliente_pedido[$obj->fk_cliente] = $obj->id_pedido;
         }
-        
-        if ($result = $conn -> query('SELECT id_pedido, fk_cliente, fecha FROM pedido WHERE fecha = "'.$fecha.'" AND usuario = "'.$usuario.'"')) {
-            while($obj = $result->fetch_object()){
-                $cliente_pedido[$obj->fk_cliente] = $obj->id_pedido;
-            }
-        } 
 
-        if ($result = $conn -> query('SELECT slug, nombre FROM producto WHERE usuario = "'.$usuario.'"')) {
-            while($obj = $result->fetch_object()){
-                $producto_slug_nombre[$obj->slug] = $obj->nombre;
-            }
-        } 
+        $result = db_query($conn, 'SELECT slug, nombre FROM producto WHERE usuario = ?', [$usuario]);
+        while ($obj = $result->fetchObject()) {
+            $producto_slug_nombre[$obj->slug] = $obj->nombre;
+        }
 
-        if ($result = $conn -> query('SELECT id_cliente, nombre FROM cliente WHERE usuario = "'.$usuario.'"')) {
-            while($obj = $result->fetch_object()){
-                $cliente_id_nombre[$obj->id_cliente] = $obj->nombre;
-            }
-        } 
+        $result = db_query($conn, 'SELECT id_cliente, nombre FROM cliente WHERE usuario = ?', [$usuario]);
+        while ($obj = $result->fetchObject()) {
+            $cliente_id_nombre[$obj->id_cliente] = $obj->nombre;
+        }
 
         $cont = 1;
         $n_pedido = 1;
@@ -574,10 +562,13 @@
                     $fin_3ra_fila = false;
                 }
                 $rows .= '<div class="row"><div class="col tabla_cliente"><h4 class="align_center tittle_color">'.$cliente_id_nombre[$idCliente].'</h4><table class="table"><thead><tr><th scope="col">Producto</th><th scope="col" class="align_end">Cantidad</th></tr></thead><tbody>';
-                if ($result = $conn -> query('SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = '.$id_pedido.' AND usuario = "'.$usuario.'"')) {
-                    while($obj = $result->fetch_object()){
-                        $rows .= '<tr><td>'.$producto_slug_nombre[$obj->slug_producto].'</td><th scope="row" class="align_end">'.$obj->cantidad.'</th></tr>';
-                    }
+                $result = db_query(
+                    $conn,
+                    'SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = ? AND usuario = ?',
+                    [$id_pedido, $usuario]
+                );
+                while ($obj = $result->fetchObject()) {
+                    $rows .= '<tr><td>'.$producto_slug_nombre[$obj->slug_producto].'</td><th scope="row" class="align_end">'.$obj->cantidad.'</th></tr>';
                 }
                 $rows .= '</tbody></table></div>';
 
@@ -588,10 +579,13 @@
 
             if($cont == 2){
                 $rows .= '<div class="col tabla_cliente"><h4 class="align_center tittle_color">'.$cliente_id_nombre[$idCliente].'</h4><table class="table"><thead><tr><th scope="col">Producto</th><th scope="col" class="align_end">Cantidad</th></tr></thead><tbody>';
-                if ($result = $conn -> query('SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = '.$id_pedido.' AND usuario = "'.$usuario.'"')) {
-                    while($obj = $result->fetch_object()){
-                        $rows .= '<tr><td>'.$producto_slug_nombre[$obj->slug_producto].'</td><th scope="row" class="align_end">'.$obj->cantidad.'</th></tr>';
-                    }
+                $result = db_query(
+                    $conn,
+                    'SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = ? AND usuario = ?',
+                    [$id_pedido, $usuario]
+                );
+                while ($obj = $result->fetchObject()) {
+                    $rows .= '<tr><td>'.$producto_slug_nombre[$obj->slug_producto].'</td><th scope="row" class="align_end">'.$obj->cantidad.'</th></tr>';
                 }
                 $rows .= '</tbody></table></div>';
 
@@ -602,10 +596,13 @@
             
             if($cont == 3){
                 $rows .= '<div class="col tabla_cliente"><h4 class="align_center tittle_color">'.$cliente_id_nombre[$idCliente].'</h4><table class="table"><thead><tr><th scope="col">Producto</th><th scope="col" class="align_end">Cantidad</th></tr></thead><tbody>';
-                if ($result = $conn -> query('SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = '.$id_pedido.' AND usuario = "'.$usuario.'"')) {
-                    while($obj = $result->fetch_object()){
-                        $rows .= '<tr><td>'.$producto_slug_nombre[$obj->slug_producto].'</td><th scope="row" class="align_end">'.$obj->cantidad.'</th></tr>';
-                    }
+                $result = db_query(
+                    $conn,
+                    'SELECT slug_producto, cantidad FROM detalle WHERE fk_pedido = ? AND usuario = ?',
+                    [$id_pedido, $usuario]
+                );
+                while ($obj = $result->fetchObject()) {
+                    $rows .= '<tr><td>'.$producto_slug_nombre[$obj->slug_producto].'</td><th scope="row" class="align_end">'.$obj->cantidad.'</th></tr>';
                 }
                 $rows .= '</tbody></table></div></div>';
 
@@ -640,8 +637,6 @@
             
             
         }
-        $conn->close();
-
         return $rows;        
     }
 
@@ -654,23 +649,18 @@
         $producto_slug_nombre = array();
         $producto_cantidad = array();
 
-        $acentos = $conn->query("SET NAMES 'utf8'");
-        if ($conn->connect_error) {
-            die("Connection failed: " . $conn->connect_error);
+        $result = db_query($conn, 'SELECT slug, nombre FROM producto WHERE usuario = ?', [$usuario]);
+        while ($obj = $result->fetchObject()) {
+            $producto_slug_nombre[$obj->slug] = $obj->nombre;
         }
-        
-
-        if ($result = $conn -> query('SELECT slug, nombre FROM producto WHERE usuario = "'.$usuario.'"')) {
-            while($obj = $result->fetch_object()){
-                $producto_slug_nombre[$obj->slug] = $obj->nombre;
-            }
-        } // agregar usuario
-        if ($result = $conn -> query('SELECT prod.nombre, d.slug_producto, SUM(d.cantidad) as cantidad FROM cliente c INNER JOIN pedido p ON p.fk_cliente = c.id_cliente INNER JOIN detalle d ON d.fk_pedido = p.id_pedido INNER JOIN producto prod ON prod.slug = d.slug_producto WHERE p.fecha = "'.getActualDate().'" AND c.usuario = "'.$usuario.'" GROUP BY prod.nombre, d.slug_producto ORDER BY prod.nombre ASC')) {
-            while($obj = $result->fetch_object()){
-                $producto_cantidad[$obj->slug_producto] = $obj->cantidad;
-            }
+        $result = db_query(
+            $conn,
+            'SELECT prod.nombre, d.slug_producto, SUM(d.cantidad) AS cantidad FROM cliente c INNER JOIN pedido p ON p.fk_cliente = c.id_cliente INNER JOIN detalle d ON d.fk_pedido = p.id_pedido INNER JOIN producto prod ON prod.slug = d.slug_producto WHERE p.fecha = ? AND c.usuario = ? GROUP BY prod.nombre, d.slug_producto ORDER BY prod.nombre ASC',
+            [getActualDate(), $usuario]
+        );
+        while ($obj = $result->fetchObject()) {
+            $producto_cantidad[$obj->slug_producto] = $obj->cantidad;
         }
-        $conn->close();
         $cant_productos = count($producto_cantidad);
         $mitad = round($cant_productos/2);
         $c1 = 1;

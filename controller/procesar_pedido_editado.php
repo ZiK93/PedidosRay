@@ -1,73 +1,91 @@
-<?php  
+<?php
 session_start();
-$usuario = $_SESSION["user"];
+$usuario = $_SESSION['user'];
 $flag = 0;
-if($cliente = $_POST["data_id_cliente"]){
+$cliente = $_POST['data_id_cliente'] ?? null;
 
-    $dataCliente = explode("|", $cliente);
-    $id_cliente = $dataCliente[0];
-    $id_pedido = $dataCliente[1];
-
-    require_once("../config.php");
-    // Create connection
-    $conn = connect_to_database();
-        $acentos = $conn->query("SET NAMES 'utf8'");
-    if ($conn->connect_error) {
-       die("Connection failed: " . $conn->connect_error);
-    }
-
-    $agregados = 0;
-
-    if ($conn->query('DELETE FROM pedido WHERE id_pedido = '.$id_pedido.' AND usuario = "'.$usuario.'"')) {
-        if ($conn -> query('DELETE FROM detalle WHERE fk_pedido = '.$id_pedido.' AND usuario = "'.$usuario.'"')) {
-            if ($conn->query('INSERT INTO pedido (fk_cliente,fecha,usuario) VALUES ('.$id_cliente.',"'.getActualDate().'","'.$usuario.'")')) {
-                if ($result = $conn -> query('SELECT * FROM pedido WHERE usuario = "'.$usuario.'" ORDER BY id_pedido DESC LIMIT 1')) {
-                    while($obj = $result->fetch_object()){
-                        $id_nuevo_pedido = $obj->id_pedido;
-                    }
-                } 
+if ($cliente !== null && $cliente !== '') {
+    $dataCliente = explode('|', $cliente);
+    if (count($dataCliente) === 2) {
+        $id_cliente = $dataCliente[0];
+        $id_pedido = $dataCliente[1];
+        $items = [];
+        foreach ($_POST as $product_slug => $cantidad) {
+            if ($product_slug === 'data_id_cliente' || $cantidad === '' || $cantidad === '0') {
+                continue;
             }
 
-            if(isset($id_nuevo_pedido)){
-                foreach($_POST as $product_slug => $cant){
-                    if($product_slug != "data_id_cliente"){
-                        
-                        if((strval($cant) != "") && (strval($cant) != "0")){
-                            if ($conn->query('INSERT INTO detalle (fk_pedido,slug_producto,cantidad,usuario) VALUES ('.$id_nuevo_pedido.',"'.$product_slug.'",'.$cant.',"'.$usuario.'")')) {
-                                if($flag == 0){
-                                    $conn->query('UPDATE cliente SET completado = 1 WHERE id_cliente  = '.$id_cliente.' AND usuario = "'.$usuario.'"');
-                                }
-                                $flag = 1;
-                                $agregados += 1;
-                            } else {
-                                $flag = 0;
-                            }
-                        }
-                    }
-                }
-            }
-        } 
-    }
-    if($agregados == 0){
-        if ($conn->query('DELETE FROM pedido WHERE id_pedido = '.$id_nuevo_pedido.' AND usuario = "'.$usuario.'"')) {
-            if ($conn->query('UPDATE cliente SET completado = 0 WHERE id_cliente = '.$id_cliente.' AND usuario = "'.$usuario.'"')) {
-                $flag = 99;
-            } 
+            $items[$product_slug] = $cantidad;
         }
-        
-    } 
 
-    $conn->close();
+        require_once('../config.php');
+        $conn = connect_to_database();
+        $conn->beginTransaction();
+        db_execute(
+            $conn,
+            'DELETE FROM pedido WHERE id_pedido = ? AND usuario = ?',
+            [$id_pedido, $usuario]
+        );
+        db_execute(
+            $conn,
+            'DELETE FROM detalle WHERE fk_pedido = ? AND usuario = ?',
+            [$id_pedido, $usuario]
+        );
+        $pedidoParameters = [$id_cliente, getActualDate(), $usuario];
+        if (strtolower(getenv('DB_CONNECTION') ?: 'mysql') === 'sqlsrv') {
+            $id_nuevo_pedido = (int) db_query(
+                $conn,
+                'INSERT INTO pedido (fk_cliente, fecha, usuario) OUTPUT INSERTED.id_pedido VALUES (?, ?, ?)',
+                $pedidoParameters
+            )->fetchColumn();
+        } else {
+            db_execute(
+                $conn,
+                'INSERT INTO pedido (fk_cliente, fecha, usuario) VALUES (?, ?, ?)',
+                $pedidoParameters
+            );
+            $id_nuevo_pedido = (int) $conn->lastInsertId();
+        }
+
+        foreach ($items as $product_slug => $cantidad) {
+            db_execute(
+                $conn,
+                'INSERT INTO detalle (fk_pedido, slug_producto, cantidad, usuario) VALUES (?, ?, ?, ?)',
+                [$id_nuevo_pedido, $product_slug, $cantidad, $usuario]
+            );
+            db_execute(
+                $conn,
+                'UPDATE cliente SET completado = 1 WHERE id_cliente = ? AND usuario = ?',
+                [$id_cliente, $usuario]
+            );
+            $flag = 1;
+        }
+
+        if ($flag === 0) {
+            db_execute(
+                $conn,
+                'DELETE FROM pedido WHERE id_pedido = ? AND usuario = ?',
+                [$id_nuevo_pedido, $usuario]
+            );
+            db_execute(
+                $conn,
+                'UPDATE cliente SET completado = 0 WHERE id_cliente = ? AND usuario = ?',
+                [$id_cliente, $usuario]
+            );
+            $flag = 99;
+        }
+
+        $conn->commit();
+    }
 }
-
 
 echo $flag;
 
-function getActualDate(){
+function getActualDate()
+{
     $date = new DateTime(date('d-M-Y H:i:s'));
-    $date->setTimezone(new DateTimeZone("America/Costa_Rica"));
+    $date->setTimezone(new DateTimeZone('America/Costa_Rica'));
 
-
-    return strval($date->format('d-M-Y'));
+    return $date->format('d-M-Y');
 }
 ?>

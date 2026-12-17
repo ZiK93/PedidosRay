@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 function prestamos_money_to_cents(string $amount): int
 {
-    if (!preg_match('/\A([0-9]+)(?:\.([0-9]{1,2}))?\z/', $amount, $matches)) {
+    if (!preg_match('/\A([0-9]*)(?:\.([0-9]{1,2}))?\z/', $amount, $matches)
+        || ($matches[1] === '' && !isset($matches[2]))) {
         throw new InvalidArgumentException('Invalid monetary amount.');
     }
 
@@ -34,6 +35,59 @@ function prestamos_cents_to_money(int $cents): string
     }
 
     return intdiv($cents, 100) . '.' . str_pad((string) ($cents % 100), 2, '0', STR_PAD_LEFT);
+}
+
+function prestamos_fixed_payment_60_months(int $principalCents): int
+{
+    if ($principalCents <= 0) {
+        throw new InvalidArgumentException('Invalid loan principal.');
+    }
+
+    if ($principalCents > intdiv(PHP_INT_MAX - 5000, 200)) {
+        throw new OverflowException('The interest calculation exceeds the supported range.');
+    }
+    $initialInterest = intdiv($principalCents * 200 + 5000, 10000);
+    $payment = max($initialInterest + 1, (int) round($principalCents * 0.02 / (1 - pow(1.02, -60))));
+    do {
+        $balance = $principalCents;
+        for ($month = 0; $month < 60 && $balance > 0; $month++) {
+            $balance = prestamos_calculate_installment($balance, $payment, 200, false)['balance_cents'];
+        }
+        if ($balance > 0) {
+            $payment++;
+        }
+    } while ($balance > 0);
+
+    return $payment;
+}
+
+function prestamos_calculate_free_payment(int $balanceCents, int $paymentCents): array
+{
+    if ($balanceCents <= 0 || $paymentCents <= 0 || $paymentCents > $balanceCents) {
+        throw new InvalidArgumentException('El abono debe ser mayor que cero y no superar el saldo pendiente.');
+    }
+
+    return [
+        'payment_cents' => $paymentCents,
+        'interest_cents' => 0,
+        'principal_cents' => $paymentCents,
+        'balance_cents' => $balanceCents - $paymentCents,
+    ];
+}
+
+function prestamos_balance_with_adjustments(int $balanceCents, int $lastPaymentNumber, array $adjustments): int
+{
+    foreach ($adjustments as $adjustment) {
+        if ((int) $adjustment['aplicado_despues_cuota'] >= $lastPaymentNumber) {
+            $amountCents = prestamos_money_to_cents((string) $adjustment['monto']);
+            if ($amountCents > PHP_INT_MAX - $balanceCents) {
+                throw new OverflowException('The adjusted loan balance exceeds the supported range.');
+            }
+            $balanceCents += $amountCents;
+        }
+    }
+
+    return $balanceCents;
 }
 
 function prestamos_calculate_installment(

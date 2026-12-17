@@ -71,7 +71,7 @@ try {
     $statement = $database->prepare(
         "SELECT loan.id_prestamo, loan.id_prestatario, loan.capital_original,
                 loan.tasa_mensual_puntos_base, loan.cuota_mensual,
-                loan.fecha_primer_vencimiento
+                loan.fecha_primer_vencimiento, loan.modalidad
          FROM dbo.prestamos AS loan WITH (UPDLOCK, HOLDLOCK)
          INNER JOIN dbo.prestamos_prestatarios AS borrower
             ON borrower.id_prestatario = loan.id_prestatario
@@ -101,22 +101,24 @@ try {
         $paymentsByInstallment[(int) $payment['numero_cuota']] = true;
     }
 
-    $firstDueDate = new DateTimeImmutable(
-        substr((string) $loan['fecha_primer_vencimiento'], 0, 10),
-        $timezone
-    );
-    $dueInstallments = prestamos_due_installments($firstDueDate, $today, $paymentsByInstallment);
     $oldestPendingInstallment = null;
-    foreach ($dueInstallments as $installment) {
-        if (!$installment['paid']) {
-            $oldestPendingInstallment = $installment;
-            break;
+    if ($loan['modalidad'] === 'cuota_fija') {
+        $firstDueDate = new DateTimeImmutable(
+            substr((string) $loan['fecha_primer_vencimiento'], 0, 10),
+            $timezone
+        );
+        $dueInstallments = prestamos_due_installments($firstDueDate, $today, $paymentsByInstallment);
+        foreach ($dueInstallments as $installment) {
+            if (!$installment['paid']) {
+                $oldestPendingInstallment = $installment;
+                break;
+            }
         }
-    }
-    if ($oldestPendingInstallment === null) {
-        $database->rollBack();
-        $_SESSION['prestamos_error'] = 'No hay una cuota vencida pendiente de registro.';
-        $redirect($returnBorrowerId);
+        if ($oldestPendingInstallment === null) {
+            $database->rollBack();
+            $_SESSION['prestamos_error'] = 'No hay una cuota vencida pendiente de registro.';
+            $redirect($returnBorrowerId);
+        }
     }
 
     $lastPayment = $payments === [] ? null : $payments[count($payments) - 1];
@@ -133,14 +135,35 @@ try {
     $balanceCents = $lastPayment === null
         ? prestamos_money_to_cents((string) $loan['capital_original'])
         : prestamos_money_to_cents((string) $lastPayment['saldo_capital_despues']);
-    $monthlyPaymentCents = prestamos_money_to_cents((string) $loan['cuota_mensual']);
-    $latePayment = $paidDate->format('Y-m-d') > $oldestPendingInstallment['due_date'];
-    $calculation = prestamos_calculate_installment(
-        $balanceCents,
-        $monthlyPaymentCents,
-        (int) $loan['tasa_mensual_puntos_base'],
-        $latePayment
+    $lastPaymentNumber = $lastPayment === null ? 0 : (int) $lastPayment['numero_cuota'];
+    $statement = $database->prepare(
+        'SELECT monto, aplicado_despues_cuota FROM dbo.prestamos_ajustes_capital
+         WHERE id_prestamo = ? AND aplicado_despues_cuota >= ?'
     );
+    $statement->execute([(int) $loan['id_prestamo'], $lastPaymentNumber]);
+    $balanceCents = prestamos_balance_with_adjustments($balanceCents, $lastPaymentNumber, $statement->fetchAll());
+
+    if ($loan['modalidad'] === 'abono_libre') {
+        try {
+            $paymentCents = prestamos_money_to_cents(post_string('monto_abono'));
+        } catch (InvalidArgumentException | OverflowException $error) {
+            throw new InvalidArgumentException('Ingresa un monto de abono válido, con hasta dos decimales.');
+        }
+        $calculation = prestamos_calculate_free_payment($balanceCents, $paymentCents);
+        $paymentNumber = $lastPaymentNumber + 1;
+        $dueDate = null;
+    } else {
+        $monthlyPaymentCents = prestamos_money_to_cents((string) $loan['cuota_mensual']);
+        $latePayment = $paidDate->format('Y-m-d') > $oldestPendingInstallment['due_date'];
+        $calculation = prestamos_calculate_installment(
+            $balanceCents,
+            $monthlyPaymentCents,
+            (int) $loan['tasa_mensual_puntos_base'],
+            $latePayment
+        );
+        $paymentNumber = $oldestPendingInstallment['number'];
+        $dueDate = $oldestPendingInstallment['due_date'];
+    }
 
     $storedReceipt = prestamos_store_receipt($_FILES['comprobante'] ?? null);
     $statement = $database->prepare(
@@ -152,8 +175,8 @@ try {
     );
     $statement->execute([
         (int) $loan['id_prestamo'],
-        $oldestPendingInstallment['number'],
-        $oldestPendingInstallment['due_date'],
+        $paymentNumber,
+        $dueDate,
         $paidDate->format('Y-m-d'),
         prestamos_cents_to_money($calculation['payment_cents']),
         prestamos_cents_to_money($calculation['interest_cents']),

@@ -1,6 +1,6 @@
 # Módulo de préstamos
 
-El módulo se desarrolla por separado de PedidosRay. No se conecta a la base de producción ni modifica `dbo.usuarios`.
+El módulo es independiente de las cuentas de PedidosRay y no modifica `dbo.usuarios`. En Azure comparte la conexión a la base de producción.
 
 ## Estado
 
@@ -9,8 +9,10 @@ El módulo se desarrolla por separado de PedidosRay. No se conecta a la base de 
 - El administrador puede crear cuentas de prestatario; la contraseña temporal queda marcada para cambio obligatorio al primer ingreso.
 - El formulario de nueva cuenta aparece cerrado inicialmente en el panel y se abre desde el botón "Nueva cuenta".
 - Las contraseñas temporales y nuevas de prestatarios requieren al menos 6 caracteres; las de administrador mantienen el mínimo de 12. Los formularios de cambio de contraseña están protegidos con CSRF.
-- El administrador puede registrar préstamos con capital, cuota mensual, tasa del 2% y primer vencimiento; ambos roles pueden consultar el saldo, los pagos y las cuotas vencidas pendientes.
-- Solo se aceptan cuotas completas y se aplican a la cuota vencida más antigua. Si se paga después del vencimiento, el interés de esa cuota se condona, según lo acordado.
+- El administrador puede registrar préstamos de cuota fija al 2% mensual, con cuota manual o calculada a 60 meses; ambos roles pueden consultar el saldo, los pagos y las cuotas vencidas pendientes.
+- Los préstamos de cuota fija aceptan solo cuotas completas y se aplican a la cuota vencida más antigua. Si se paga después del vencimiento, el interés de esa cuota se condona.
+- También se pueden crear préstamos de abonos libres sin intereses ni vencimientos. Cada abono debe ser positivo y no superar el saldo pendiente.
+- Los desembolsos adicionales se registran por separado de los pagos previos y se incorporan al saldo después de la cuota indicada, sin alterar el historial.
 - Los comprobantes PDF/JPG/PNG (máximo 2 MB, según la configuración PHP local) son opcionales al registrar un pago, se guardan fuera del directorio público y se pueden ver o descargar mediante una sesión autorizada.
 - Por defecto, los comprobantes se guardan en `%LOCALAPPDATA%\PedidosRay\Prestamos\Comprobantes`; `PRESTAMOS_RECEIPTS_DIR` puede cambiar la ubicación y debe apuntar fuera del directorio público.
 - Las páginas protegidas vuelven a verificar la cuenta y su rol en la base.
@@ -48,7 +50,7 @@ El módulo puede usar la conexión de Azure SQL que configura `config.php` para 
 
 El módulo ya está desplegado en Azure. Para preparar otro entorno de App Service:
 
-1. Revisa y ejecuta **una sola vez** `../database/prestamos_azure_schema.sql` en la base Azure SQL correcta, solo si las tablas del módulo todavía no existen. El script es aditivo y no modifica las tablas existentes, pero no transfiere los registros locales.
+1. Revisa y ejecuta **una sola vez** `../database/prestamos_azure_schema.sql` en la base Azure SQL correcta, solo si las tablas del módulo todavía no existen. Después ejecuta `../database/prestamos_abonos_ajustes_migration.sql` una sola vez. Para bases ya existentes ejecuta solamente la migración, tras respaldar y verificar la base. No transfiere registros locales.
 2. Crea un contenedor de Azure Blob Storage con acceso público deshabilitado. Guarda en App Service Settings:
    - `PRESTAMOS_ENV=azure`
    - `PRESTAMOS_RECEIPT_STORAGE=azure_blob`
@@ -59,11 +61,13 @@ El módulo ya está desplegado en Azure. Para preparar otro entorno de App Servi
 
 Los usuarios, préstamos, pago y comprobante que existen localmente **no se copian** con el script de esquema. Deben crearse o migrarse por separado de forma segura. El flujo de despliegue actual publica el sitio completo en el slot Production al publicar en `main`; valida el paquete y coordina cada publicación.
 
+Los cambios de capital en préstamos existentes requieren revisar los pagos anteriores y registrar el desembolso adicional sin modificar el historial. No incluyas datos personales ni financieros reales en scripts publicados.
+
 ## Reglas del módulo
 
 - Las cuentas son independientes de las de PedidosRay.
 - Cada prestatario solo puede consultar su propio perfil; el administrador puede consultar ambas cuentas. La autorización se valida en PHP, no solo en la interfaz.
 - El administrador debe entregar las contraseñas temporales por un medio seguro. No uses la contraseña de configuración para cuentas de prestatario.
-- El interés de una cuota pagada después de su vencimiento se condona; en una cuota pagada a tiempo, se calcula al 2% mensual sobre el saldo antes del pago.
+- El interés de una cuota fija pagada después de su vencimiento se condona; en una cuota pagada a tiempo, se calcula al 2% mensual sobre el saldo antes del pago. La cuota de 60 meses supone pagos a tiempo; la condonación o un cambio posterior de capital puede variar el plazo real.
 
-No habilites el módulo en Azure antes de completar la preparación anterior y validar el despliegue.
+Para una instalación nueva, completa la preparación anterior y valida el despliegue antes de habilitar el módulo.

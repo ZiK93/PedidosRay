@@ -90,18 +90,31 @@ try {
                 $principal = post_string('capital_original');
                 $monthlyPayment = post_string('cuota_mensual');
                 $firstDueDate = post_string('fecha_primer_vencimiento');
+                $modality = post_string('modalidad');
+                $paymentMethod = post_string('calculo_cuota');
                 $validDate = DateTimeImmutable::createFromFormat('!Y-m-d', $firstDueDate);
 
                 if ($borrowerId === false) {
                     $error = 'Selecciona un prestatario válido.';
                 } elseif (!preg_match('/\A[1-9][0-9]{0,13}\z/', $principal)) {
                     $error = 'El capital debe ser un monto entero mayor que cero.';
-                } elseif (!preg_match('/\A[1-9][0-9]{0,13}\z/', $monthlyPayment)) {
-                    $error = 'La cuota mensual debe ser un monto entero mayor que cero.';
-                } elseif ($validDate === false || $validDate->format('Y-m-d') !== $firstDueDate) {
+                } elseif (!in_array($modality, ['cuota_fija', 'abono_libre'], true)) {
+                    $error = 'Selecciona una modalidad de préstamo válida.';
+                } elseif ($modality === 'cuota_fija' && !in_array($paymentMethod, ['manual', '60_meses'], true)) {
+                    $error = 'Selecciona cómo calcular la cuota.';
+                } elseif ($modality === 'cuota_fija' && $paymentMethod === 'manual'
+                    && !preg_match('/\A[1-9][0-9]{0,13}(?:\.[0-9]{1,2})?\z/', $monthlyPayment)) {
+                    $error = 'La cuota mensual debe ser un monto mayor que cero, con hasta dos decimales.';
+                } elseif ($modality === 'cuota_fija'
+                    && ($validDate === false || $validDate->format('Y-m-d') !== $firstDueDate)) {
                     $error = 'Ingresa una fecha válida para el primer vencimiento.';
-                } else {
+                } elseif ($modality === 'cuota_fija') {
                     try {
+                        if ($paymentMethod === '60_meses') {
+                            $monthlyPayment = prestamos_cents_to_money(
+                                prestamos_fixed_payment_60_months(prestamos_money_to_cents($principal))
+                            );
+                        }
                         prestamos_calculate_installment(
                             prestamos_money_to_cents($principal),
                             prestamos_money_to_cents($monthlyPayment),
@@ -145,15 +158,17 @@ try {
                                 $statement = $database->prepare(
                                     'INSERT INTO dbo.prestamos
                                         (id_prestatario, capital_original, tasa_mensual_puntos_base,
-                                         cuota_mensual, fecha_primer_vencimiento, creado_por)
-                                     VALUES (?, ?, 200, ?, ?, ?)'
+                                         cuota_mensual, fecha_primer_vencimiento, creado_por, modalidad)
+                                     VALUES (?, ?, ?, ?, ?, ?, ?)'
                                 );
                                 $statement->execute([
                                     $borrowerId,
                                     $principal,
-                                    $monthlyPayment,
-                                    $firstDueDate,
+                                    $modality === 'cuota_fija' ? 200 : 0,
+                                    $modality === 'cuota_fija' ? $monthlyPayment : null,
+                                    $modality === 'cuota_fija' ? $firstDueDate : null,
                                     (int) $user['id_usuario'],
+                                    $modality,
                                 ]);
                                 $database->commit();
 
@@ -224,7 +239,7 @@ try {
     if ($selectedBorrower !== null) {
         $statement = $database->prepare(
             'SELECT TOP (1) id_prestamo, capital_original, tasa_mensual_puntos_base,
-                    cuota_mensual, fecha_primer_vencimiento, activo
+                    cuota_mensual, fecha_primer_vencimiento, activo, modalidad
              FROM dbo.prestamos
              WHERE id_prestatario = ?
              ORDER BY CASE WHEN activo = 1 THEN 0 ELSE 1 END, id_prestamo DESC'
@@ -252,9 +267,17 @@ try {
         $currentBalanceCents = $lastPayment === null
             ? prestamos_money_to_cents((string) $selectedLoan['capital_original'])
             : prestamos_money_to_cents((string) $lastPayment['saldo_capital_despues']);
+        $lastPaymentNumber = $lastPayment === null ? 0 : (int) $lastPayment['numero_cuota'];
+        $statement = $database->prepare(
+            'SELECT monto, aplicado_despues_cuota FROM dbo.prestamos_ajustes_capital WHERE id_prestamo = ?'
+        );
+        $statement->execute([(int) $selectedLoan['id_prestamo']]);
+        $adjustments = $statement->fetchAll();
+        $totalAdjustmentsCents = prestamos_balance_with_adjustments(0, 0, $adjustments);
+        $currentBalanceCents = prestamos_balance_with_adjustments($currentBalanceCents, $lastPaymentNumber, $adjustments);
         $paidMonthCount = count($loanPayments);
 
-        if ($currentBalanceCents > 0) {
+        if ($currentBalanceCents > 0 && $selectedLoan['modalidad'] === 'cuota_fija') {
             $timezone = new DateTimeZone('America/Costa_Rica');
             $today = new DateTimeImmutable('today', $timezone);
             $firstDueDate = new DateTimeImmutable(
@@ -402,7 +425,7 @@ $token = csrf_token();
                     <p class="eyebrow">CONDICIONES DEL PRÉSTAMO</p>
                     <h2>Registrar préstamo para <?= h((string) $selectedBorrower['nombre']) ?></h2>
                     <p class="field-note">
-                        Según lo acordado, el interés es del 2% mensual sobre el saldo. Aún no se registrarán pagos.
+                        Elige cuota fija al 2% mensual o abonos libres sin intereses.
                     </p>
                     <form class="account-form" method="post" action="index.php">
                         <input type="hidden" name="csrf_token" value="<?= h($token) ?>">
@@ -410,23 +433,37 @@ $token = csrf_token();
                         <input type="hidden" name="id_prestatario"
                             value="<?= (int) $selectedBorrower['id_prestatario'] ?>">
                         <label class="field">
+                            Modalidad
+                            <select class="text-input" name="modalidad">
+                                <option value="cuota_fija">Cuota fija al 2% mensual</option>
+                                <option value="abono_libre">Abonos libres sin intereses</option>
+                            </select>
+                        </label>
+                        <label class="field">
                             Capital original (₡)
                             <input class="text-input" name="capital_original" type="number"
                                 min="1" step="1" value="<?= h(post_string('capital_original') ?: '6000000') ?>" required>
                         </label>
                         <label class="field">
-                            Cuota mensual (₡)
+                            Cálculo para cuota fija
+                            <select class="text-input" name="calculo_cuota">
+                                <option value="manual">Cuota indicada manualmente</option>
+                                <option value="60_meses">Calcular a 60 meses</option>
+                            </select>
+                        </label>
+                        <label class="field">
+                            Cuota mensual manual (₡; solo si se selecciona cálculo manual)
                             <input class="text-input" name="cuota_mensual" type="number"
-                                min="1" step="1" value="<?= h(post_string('cuota_mensual') ?: '172608') ?>" required>
+                                min="0.01" step="0.01" value="<?= h(post_string('cuota_mensual') ?: '172608') ?>">
                         </label>
                         <label class="field">
                             Tasa mensual
-                            <input class="text-input" type="text" value="2%" readonly>
+                            <input class="text-input" type="text" value="2% fija / 0% abonos libres" readonly>
                         </label>
                         <label class="field">
                             Fecha del primer vencimiento
                             <input class="text-input" name="fecha_primer_vencimiento" type="date"
-                                value="<?= h(post_string('fecha_primer_vencimiento')) ?>" required>
+                                value="<?= h(post_string('fecha_primer_vencimiento')) ?>">
                         </label>
                         <button class="button button-primary" type="submit">Guardar condiciones</button>
                     </form>
@@ -467,6 +504,12 @@ $token = csrf_token();
                         <span>Capital original</span>
                         <strong>₡<?= number_format((float) $selectedLoan['capital_original'], 0, ',', '.') ?></strong>
                     </article>
+                    <?php if ($totalAdjustmentsCents > 0): ?>
+                        <article class="metric-card">
+                            <span>Capital adicional</span>
+                            <strong>₡<?= number_format($totalAdjustmentsCents / 100, 2, ',', '.') ?></strong>
+                        </article>
+                    <?php endif; ?>
                     <article class="metric-card">
                         <span>Saldo de capital</span>
                         <strong>₡<?= number_format($currentBalanceCents / 100, 2, ',', '.') ?></strong>
@@ -475,9 +518,10 @@ $token = csrf_token();
                         <span>Interés mensual</span>
                         <strong><?= number_format((int) $selectedLoan['tasa_mensual_puntos_base'] / 100, 2, ',', '.') ?>%</strong>
                     </article>
+                    <?php if ($selectedLoan['modalidad'] === 'cuota_fija'): ?>
                     <article class="metric-card">
                         <span>Cuota mensual</span>
-                        <strong>₡<?= number_format((float) $selectedLoan['cuota_mensual'], 0, ',', '.') ?></strong>
+                        <strong>₡<?= number_format((float) $selectedLoan['cuota_mensual'], 2, ',', '.') ?></strong>
                     </article>
                     <article class="metric-card">
                         <span>Meses pagados</span>
@@ -491,16 +535,53 @@ $token = csrf_token();
                         <span>Primer vencimiento</span>
                         <strong><?= h(date('d/m/Y', strtotime((string) $selectedLoan['fecha_primer_vencimiento']))) ?></strong>
                     </article>
+                    <?php endif; ?>
                 </div>
                 <p class="field-note">
+                    <?php if ($selectedLoan['modalidad'] === 'abono_libre'): ?>
+                    Abonos libres sin intereses ni fechas de vencimiento, hasta liquidar el saldo.
+                    <?php else: ?>
                     Los pagos se aplican a la cuota pendiente más antigua. Si se registra después del vencimiento,
                     el interés de esa cuota se condona; el pago completo se aplica al capital.
+                    <?php endif; ?>
                 </p>
             </section>
+
+            <?php if ($user['rol'] === 'admin' && (int) $selectedLoan['activo'] === 1
+                && $selectedLoan['modalidad'] === 'abono_libre'): ?>
+                <section class="panel">
+                    <p class="eyebrow">REGISTRAR ABONO</p>
+                    <h2>Abono libre</h2>
+                    <form class="account-form" method="post" action="registrar_pago.php"
+                        enctype="multipart/form-data">
+                        <input type="hidden" name="csrf_token" value="<?= h($token) ?>">
+                        <input type="hidden" name="id_prestamo" value="<?= (int) $selectedLoan['id_prestamo'] ?>">
+                        <input type="hidden" name="id_prestatario" value="<?= (int) $selectedBorrower['id_prestatario'] ?>">
+                        <label class="field">
+                            Monto del abono (₡)
+                            <input class="text-input" name="monto_abono" type="number" min="0.01"
+                                max="<?= h(prestamos_cents_to_money($currentBalanceCents)) ?>" step="0.01" required>
+                        </label>
+                        <label class="field">
+                            Fecha real del pago
+                            <input class="text-input" name="fecha_pago" type="date"
+                                value="<?= h((new DateTimeImmutable('today', new DateTimeZone('America/Costa_Rica')))->format('Y-m-d')) ?>"
+                                max="<?= h((new DateTimeImmutable('today', new DateTimeZone('America/Costa_Rica')))->format('Y-m-d')) ?>" required>
+                        </label>
+                        <label class="field">
+                            Comprobante (opcional; PDF, JPG o PNG, máximo 2 MB)
+                            <input class="text-input" name="comprobante" type="file"
+                                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
+                        </label>
+                        <button class="button button-primary" type="submit">Registrar abono</button>
+                    </form>
+                </section>
+            <?php endif; ?>
 
             <?php if (
                 $user['rol'] === 'admin'
                 && (int) $selectedLoan['activo'] === 1
+                && $selectedLoan['modalidad'] === 'cuota_fija'
                 && $oldestPendingInstallment !== null
             ): ?>
                 <?php
@@ -553,7 +634,8 @@ $token = csrf_token();
                         <button class="button button-primary" type="submit">Registrar cuota completa</button>
                     </form>
                 </section>
-            <?php elseif ((int) $selectedLoan['activo'] === 1): ?>
+            <?php elseif ($user['rol'] === 'admin' && (int) $selectedLoan['activo'] === 1
+                && $selectedLoan['modalidad'] === 'cuota_fija'): ?>
                 <section class="panel">
                     <p class="empty-state">No hay una cuota vencida pendiente de registro.</p>
                 </section>
@@ -573,8 +655,10 @@ $token = csrf_token();
                         <table>
                             <thead>
                                 <tr>
-                                    <th>Cuota</th>
-                                    <th>Vencimiento</th>
+                                    <th><?= $selectedLoan['modalidad'] === 'abono_libre' ? 'Abono' : 'Cuota' ?></th>
+                                    <?php if ($selectedLoan['modalidad'] === 'cuota_fija'): ?>
+                                        <th>Vencimiento</th>
+                                    <?php endif; ?>
                                     <th>Fecha de pago</th>
                                     <th>Monto</th>
                                     <th>Interés</th>
@@ -587,7 +671,9 @@ $token = csrf_token();
                                 <?php foreach ($loanPayments as $payment): ?>
                                     <tr>
                                         <td><?= (int) $payment['numero_cuota'] ?></td>
-                                        <td><?= h(date('d/m/Y', strtotime((string) $payment['fecha_vencimiento']))) ?></td>
+                                        <?php if ($selectedLoan['modalidad'] === 'cuota_fija'): ?>
+                                            <td><?= h(date('d/m/Y', strtotime((string) $payment['fecha_vencimiento']))) ?></td>
+                                        <?php endif; ?>
                                         <td><?= h(date('d/m/Y', strtotime((string) $payment['fecha_pago']))) ?></td>
                                         <td>₡<?= number_format((float) $payment['monto_pagado'], 2, ',', '.') ?></td>
                                         <td>₡<?= number_format((float) $payment['interes_aplicado'], 2, ',', '.') ?></td>
